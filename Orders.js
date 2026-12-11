@@ -276,6 +276,57 @@ function buildProductReservationRequests(productsSheet, reservations) {
   }));
 }
 
+function withProductStateLock(callback) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+
+  try {
+    return callback();
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function moveProductRowBetweenSheets(spreadsheet, sourceSheet, destinationSheet, rowIndex) {
+  const lastColumn = sourceSheet.getLastColumn();
+  const destinationRowIndex = destinationSheet.getLastRow();
+
+  return Sheets.Spreadsheets.batchUpdate({
+    requests: [
+      {
+        copyPaste: {
+          source: {
+            sheetId: sourceSheet.getSheetId(),
+            startRowIndex: rowIndex,
+            endRowIndex: rowIndex + 1,
+            startColumnIndex: 0,
+            endColumnIndex: lastColumn
+          },
+          destination: {
+            sheetId: destinationSheet.getSheetId(),
+            startRowIndex: destinationRowIndex,
+            endRowIndex: destinationRowIndex + 1,
+            startColumnIndex: 0,
+            endColumnIndex: lastColumn
+          },
+          pasteType: "PASTE_VALUES",
+          pasteOrientation: "NORMAL"
+        }
+      },
+      {
+        deleteDimension: {
+          range: {
+            sheetId: sourceSheet.getSheetId(),
+            dimension: "ROWS",
+            startIndex: rowIndex,
+            endIndex: rowIndex + 1
+          }
+        }
+      }
+    ]
+  }, spreadsheet.getId());
+}
+
 function saveOrder(order, items = []) {
   const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
 
@@ -436,6 +487,8 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     getProductReservationPlan,
     buildProductReservationRequests,
+    withProductStateLock,
+    moveProductRowBetweenSheets,
     saveOrder,
     AVAILABLE_PRODUCT_STATUS,
     RESERVED_PRODUCT_STATUS

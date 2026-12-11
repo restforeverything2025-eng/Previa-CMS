@@ -22,11 +22,22 @@ test("order document sources are valid JavaScript", () => {
 
 test("order document uses the configured ORDERS folder and deterministic PDF name", () => {
   assert.match(serviceSource, /config\.orders_folder_id/);
-  assert.match(serviceSource, /ORDER_DOCUMENT_FILENAME_PREFIX = "ORD-"/);
+  assert.match(serviceSource, /PUBLIC_ORDER_NUMBER_PREFIX = "VWJ-"/);
+  assert.match(serviceSource, /PUBLIC_ORDER_NUMBER_DIGITS = 7/);
   assert.match(serviceSource, /ORDER_DOCUMENT_FILENAME_SUFFIX = "\.pdf"/);
-  assert.match(serviceSource, /getOrderDocumentFileName\(orderId\)/);
-  assert.match(serviceSource, /getFilesByName/);
+  assert.match(serviceSource, /getOrderDocumentFileName\(publicOrderNumber\)/);
+  assert.match(serviceSource, /getFilesByName\(getOrderDocumentFileName\(publicOrderNumber\)\)/);
   assert.match(serviceSource, /file\.getUrl\(\)/);
+
+  const numberContext = {};
+  vm.runInNewContext(
+    serviceSource +
+      "\nthis.formatPublicOrderNumber = formatPublicOrderNumber;" +
+      "\nthis.getOrderDocumentFileName = getOrderDocumentFileName;",
+    numberContext,
+  );
+  assert.equal(numberContext.formatPublicOrderNumber(1), "VWJ-0000001");
+  assert.equal(numberContext.getOrderDocumentFileName("VWJ-0000001"), "VWJ-0000001.pdf");
 });
 
 test("order document has pending, ready and error lifecycle", () => {
@@ -39,22 +50,29 @@ test("order document has pending, ready and error lifecycle", () => {
 
 test("PDF generation is outside the order creation response", () => {
   assert.match(webAppSource, /OrderEndpoint\.create\(parsedPayload\)/);
-  assert.match(webAppSource, /markOrderDocumentPending\(result\.order\.order_id\)/);
+  assert.match(webAppSource, /const orderId = result\.order\.order_id;/);
+  assert.match(webAppSource, /markOrderDocumentPending\(orderId\)/);
   assert.match(webAppSource, /return respondJson\(result\)/);
-  assert.doesNotMatch(webAppSource, /processOrderDocument\(result\.order\.order_id\)/);
+  assert.doesNotMatch(webAppSource, /processOrderDocument\s*\(/);
+
+  const successGuard = webAppSource.indexOf("if (result && result.success && result.order && result.order.order_id)");
+  const enqueue = webAppSource.indexOf("markOrderDocumentPending(orderId)");
+  const response = webAppSource.indexOf("return respondJson(result)");
+  assert.ok(successGuard >= 0 && enqueue > successGuard && response > enqueue);
 });
 
 test("document failures do not replace a successful order response", () => {
-  assert.match(webAppSource, /markOrderDocumentPending\(result\.order\.order_id\);/);
-  assert.doesNotMatch(webAppSource, /if \(!markOrderDocumentPending/);
+  assert.match(webAppSource, /const documentQueueResult = markOrderDocumentPending\(orderId\);/);
+  assert.match(webAppSource, /JSON\.stringify\(documentQueueResult\)/);
+  assert.doesNotMatch(webAppSource, /if\s*\(\s*!\s*documentQueueResult/);
   assert.match(serviceSource, /ORDER_DOCUMENT_STATUS_ERROR/);
   assert.match(serviceSource, /documentError/);
 });
 
-test("PDF body keeps only the approved English header labels", () => {
+test("PDF body uses the current approved title and section labels", () => {
   assert.match(serviceSource, /"PREVIA"/);
-  assert.match(serviceSource, /"VINTAGE SHOP"/);
-  assert.match(serviceSource, /"ORDER"/);
+  assert.match(serviceSource, /"Vintage Watches & Jewellery"/);
+  assert.match(serviceSource, /appendOrderDocumentParagraph\(body, "ORDER : " \+ publicOrderNumber/);
   assert.match(serviceSource, /"КЛІЄНТ"/);
   assert.match(serviceSource, /"ТОВАРИ"/);
   assert.match(serviceSource, /"ОПЛАТА"/);
